@@ -81,7 +81,7 @@
       'Kolom Saldo Hitung, Selisih & Status berupa rumus — lihat juga sheet Rekonsiliasi.',
     ]);
     const cols = [
-      ['No', 6], ['Tanggal', 12], ['Keterangan', 48], ['Ref / Cabang', 14], ['Debit', 17], ['Kredit', 17],
+      ['No', 6], ['Tanggal', 12], ['Jenis Transaksi', 22], ['Keterangan', 46], ['Ref / Cabang', 14], ['Debit', 17], ['Kredit', 17],
       ['Saldo (PDF)', 18], ['Saldo Hitung', 18], ['Selisih', 13], ['Status', 11], ['Hal.', 6],
     ];
     if (multi) cols.push(['File', 26]);
@@ -89,7 +89,7 @@
     const withInc = opts.income !== false && docs.some((d) => d.rows.some((x) => x.inc));
     const INC = {};
     if (withInc) {
-      for (const [key, name, w] of [['kat', 'Kategori uang masuk', 27], ['jenis', 'Jenis', 30], ['conf', 'Keyakinan', 11], ['alasan', 'Alasan', 46], ['pihak', 'Pihak (perkiraan)', 24], ['bulan', 'Bulan', 9]]) {
+      for (const [key, name, w] of [['kat', 'Kategori uang masuk', 27], ['jenis', 'Jenis indikasi', 30], ['conf', 'Keyakinan', 11], ['alasan', 'Alasan', 46], ['pihak', 'Pihak (perkiraan)', 24], ['bulan', 'Bulan', 9]]) {
         cols.push([name, w]); INC[key] = colLetter(cols.length);
       }
     }
@@ -105,7 +105,7 @@
       const openRow = r;
       const firstDate = doc.rows.find((x) => x.date);
       const row = ws.getRow(r);
-      row.values = ['', firstDate ? toDate(firstDate.date) : null, `SALDO AWAL${T.openingDerived ? ' (dihitung mundur)' : ''}${multi ? ' — ' + doc.fileName : ''}`, '', null, null, T.opening == null ? 0 : T.opening, f(`G${r}`, T.opening || 0), null, 'Saldo awal', '', ...(multi ? [doc.fileName] : [])];
+      row.values = ['', firstDate ? toDate(firstDate.date) : null, '', `SALDO AWAL${T.openingDerived ? ' (dihitung mundur)' : ''}${multi ? ' — ' + doc.fileName : ''}`, '', null, null, T.opening == null ? 0 : T.opening, f(`H${r}`, T.opening || 0), null, 'Saldo awal', '', ...(multi ? [doc.fileName] : [])];
       row.eachCell({ includeEmpty: true }, (c, i) => { if (i <= cols.length) { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: C.open } }; c.font = { italic: true, color: { argb: 'FF4A5D60' } }; c.border = border; } });
       r++;
       const first = r;
@@ -114,10 +114,10 @@
         n++;
         const R = ws.getRow(r);
         R.values = [
-          n, toDate(x.date), x.desc, x.ref || '', x.debit, x.kredit, x.saldo,
-          f(`IF(G${r - 1}<>"",G${r - 1},H${r - 1})+N(F${r})-N(E${r})`, x.calc),
-          f(`IF(G${r}="","",G${r}-H${r})`, x.diff == null ? '' : x.diff),
-          f(`IF(G${r}="","-",IF(ABS(G${r}-H${r})<0.005,"OK","SELISIH"))`, x.saldo == null ? '-' : x.status === 'err' ? 'SELISIH' : 'OK'),
+          n, toDate(x.date), x.jenis || '', x.desc, x.ref || '', x.debit, x.kredit, x.saldo,
+          f(`IF(H${r - 1}<>"",H${r - 1},I${r - 1})+N(G${r})-N(F${r})`, x.calc),
+          f(`IF(H${r}="","",H${r}-I${r})`, x.diff == null ? '' : x.diff),
+          f(`IF(H${r}="","-",IF(ABS(H${r}-I${r})<0.005,"OK","SELISIH"))`, x.saldo == null ? '-' : x.status === 'err' ? 'SELISIH' : 'OK'),
           x.page, ...(multi ? [doc.fileName] : []),
           ...(withInc ? (x.inc ? [x.inc.label, x.inc.jenis, x.inc.conf, x.inc.reason + (x.inc.manual ? ' (dipilih manual)' : ''), x.inc.party || '', monthKey(x.date)] : ['', '', '', '', '', '']) : []),
         ];
@@ -125,24 +125,26 @@
         if (n % 2 === 0) R.eachCell({ includeEmpty: true }, (c, i) => { if (i <= cols.length) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: C.band } }; });
         R.eachCell({ includeEmpty: true }, (c, i) => { if (i <= cols.length) c.border = border; });
         const note = x.notes && x.notes.length ? x.notes.join(' · ') : undefined;
-        if (x.sus.debit) markSus(R.getCell(5), note);
-        if (x.sus.kredit) markSus(R.getCell(6), note);
-        if (x.sus.saldo) markSus(R.getCell(7), note);
-        if (x.sus.side) markSus(R.getCell(x.debit ? 5 : 6), 'Arah debit/kredit ditebak — mohon dicek.');
-        if (note && !Object.keys(x.sus).length) R.getCell(3).note = note;
+        if (x.sus.debit) markSus(R.getCell(6), note);
+        if (x.sus.kredit) markSus(R.getCell(7), note);
+        if (x.sus.saldo) markSus(R.getCell(8), note);
+        if (x.sus.side) markSus(R.getCell(x.debit ? 6 : 7), 'Arah debit/kredit ditebak — mohon dicek.');
+        if (note && !Object.keys(x.sus).length) R.getCell(4).note = note;
         r++;
       }
       blocks.push({ doc, openRow, first, last: r - 1 });
     }
     const lastData = r - 1;
-    ws.getRow(r).values = ['', '', 'TOTAL', '', f(`SUM(E7:E${lastData})`, round(docs.reduce((s, d) => s + (d.totals.sumD || 0), 0))), f(`SUM(F7:F${lastData})`, round(docs.reduce((s, d) => s + (d.totals.sumK || 0), 0)))];
+    ws.getRow(r).values = ['', '', '', 'TOTAL', '', f(`SUM(F7:F${lastData})`, round(docs.reduce((s, d) => s + (d.totals.sumD || 0), 0))), f(`SUM(G7:G${lastData})`, round(docs.reduce((s, d) => s + (d.totals.sumK || 0), 0)))];
     ws.getRow(r).eachCell({ includeEmpty: true }, (c, i) => { if (i <= cols.length) { c.font = { bold: true }; c.border = { top: { style: 'medium', color: { argb: C.ink } } }; } });
-    for (const col of ['E', 'F', 'G', 'H', 'I']) ws.getColumn(col).numFmt = NUM;
+    for (const col of ['F', 'G', 'H', 'I', 'J']) ws.getColumn(col).numFmt = NUM;
     ws.getColumn('B').numFmt = DATE;
     ws.getColumn('C').alignment = { wrapText: true, vertical: 'top' };
-    ws.getColumn('J').alignment = { horizontal: 'center' };
+    ws.getColumn('D').alignment = { wrapText: true, vertical: 'top' };
+    ws.getColumn('K').alignment = { horizontal: 'center' };
+    if (!docs.some((d) => d.rows.some((x) => x.jenis))) ws.getColumn('C').hidden = true; // tidak ada jenis transaksi terpisah
     ws.autoFilter = { from: { row: 6, column: 1 }, to: { row: lastData, column: cols.length } };
-    statusRules(ws, `A7:${String.fromCharCode(64 + cols.length)}${lastData}`, 'J', 7);
+    statusRules(ws, `A7:${colLetter(cols.length)}${lastData}`, 'K', 7);
     if (withInc) catColors(ws, `${INC.kat}7:${INC.kat}${lastData}`, INC.kat, 7);
 
     // --- Rekonsiliasi
@@ -161,11 +163,11 @@
       rs.getRow(y).values = ['Pemeriksaan', 'Menurut PDF', 'Hasil Hitung', 'Selisih', 'Status'];
       styleHeader(rs.getRow(y));
       y++;
-      const E = `Transaksi!E${b.first}:E${b.last}`, F = `Transaksi!F${b.first}:F${b.last}`, G = `Transaksi!G${b.first}:G${b.last}`, J = `Transaksi!J${b.first}:J${b.last}`;
+      const E = `Transaksi!F${b.first}:F${b.last}`, F = `Transaksi!G${b.first}:G${b.last}`, G = `Transaksi!H${b.first}:H${b.last}`, J = `Transaksi!K${b.first}:K${b.last}`;
       const has = b.last >= b.first;
       const start = y;
       const lines = [
-        ['Saldo awal', S.opening, f(`Transaksi!G${b.openRow}`, T.opening), false],
+        ['Saldo awal', S.opening, f(`Transaksi!H${b.openRow}`, T.opening), false],
         ['Total mutasi debit', S.debit, f(has ? `SUM(${E})` : '0', T.sumD), false],
         ['Total mutasi kredit', S.credit, f(has ? `SUM(${F})` : '0', T.sumK), false],
         ['Jumlah transaksi debit', S.debitCount, f(has ? `COUNTIF(${E},">0")` : '0', T.nD), true],
@@ -180,7 +182,7 @@
       rs.getRow(y).values = ['Saldo akhir (saldo awal + kredit − debit)', S.closing == null ? null : S.closing, f(`C${yOpen}+C${yK}-C${yD}`, T.closingCalc), diffF(y), statusF(y)];
       const yClose = y; y++;
       const lastSaldoRow = (() => { for (let i = d.rows.length - 1; i >= 0; i--) if (d.rows[i].saldo != null) return b.first + i; return null; })();
-      if (lastSaldoRow) { rs.getRow(y).values = ['Saldo di baris terakhir tabel vs saldo akhir hitung', f(`Transaksi!G${lastSaldoRow}`, T.lastSaldo), f(`C${yClose}`, T.closingCalc), diffF(y), statusF(y)]; y++; }
+      if (lastSaldoRow) { rs.getRow(y).values = ['Saldo di baris terakhir tabel vs saldo akhir hitung', f(`Transaksi!H${lastSaldoRow}`, T.lastSaldo), f(`C${yClose}`, T.closingCalc), diffF(y), statusF(y)]; y++; }
       const badCount = d.rows.filter((x) => x.status === 'err').length;
       rs.getRow(y).values = ['Baris dengan saldo tidak cocok', 0, f(has ? `COUNTIF(${J},"SELISIH")` : '0', badCount), diffF(y), f(`IF(C${y}=0,"COCOK","SELISIH (" & C${y} & " baris)")`)];
       ['B', 'C', 'D'].forEach((c) => (rs.getCell(`${c}${y}`).numFmt = INT));
@@ -229,7 +231,7 @@
   }
 
   function incomeSheets(wb, docs, INC, firstData, lastData) {
-    const K = `Transaksi!$F$${firstData}:$F$${lastData}`;
+    const K = `Transaksi!$G$${firstData}:$G$${lastData}`;
     const KAT = `Transaksi!$${INC.kat}$${firstData}:$${INC.kat}$${lastData}`;
     const BLN = `Transaksi!$${INC.bulan}$${firstData}:$${INC.bulan}$${lastData}`;
     const PIH = `Transaksi!$${INC.pihak}$${firstData}:$${INC.pihak}$${lastData}`;
@@ -272,7 +274,7 @@
     // --- 2. Rincian (persiapan pemeriksaan)
     const wr = wb.addWorksheet('Uang Masuk - Rincian', { views: [{ state: 'frozen', ySplit: 4 }] });
     titleBlock(wr, ['Rincian Uang Masuk (untuk pemeriksaan)', 'Kolom Penjelasan & Dokumen pendukung diisi sendiri. Kategori mengikuti sheet Transaksi.']);
-    const rh = ['Tanggal', 'Keterangan', 'Nominal', 'Kategori', 'Jenis', 'Keyakinan', 'Alasan', 'Pihak (perkiraan)', 'Penjelasan WP', 'Dokumen pendukung'];
+    const rh = ['Tanggal', 'Keterangan', 'Nominal', 'Kategori', 'Jenis indikasi', 'Keyakinan', 'Alasan', 'Pihak (perkiraan)', 'Penjelasan WP', 'Dokumen pendukung'];
     [12, 46, 18, 26, 28, 11, 40, 22, 32, 24].forEach((w, i) => (wr.getColumn(i + 1).width = w));
     wr.getRow(4).values = rh; styleHeader(wr.getRow(4));
     let z = 5;
@@ -280,7 +282,7 @@
       const x = rowAt(row);
       if (!x || !x.kredit || !x.inc) continue;
       wr.getRow(z).values = [
-        f(`Transaksi!B${row}`, toDate(x.date)), f(`Transaksi!C${row}`, x.desc), f(`Transaksi!F${row}`, x.kredit),
+        f(`Transaksi!B${row}`, toDate(x.date)), f(`TRIM(Transaksi!C${row}&" "&Transaksi!D${row})`, ((x.jenis ? x.jenis + ' ' : '') + x.desc).trim()), f(`Transaksi!G${row}`, x.kredit),
         f(`Transaksi!${INC.kat}${row}`, x.inc.label), f(`Transaksi!${INC.jenis}${row}`, x.inc.jenis), f(`Transaksi!${INC.conf}${row}`, x.inc.conf),
         f(`Transaksi!${INC.alasan}${row}`, x.inc.reason), f(`Transaksi!${INC.pihak}${row}`, x.inc.party || ''), '', '',
       ];
@@ -438,7 +440,8 @@
       cols = [['No. Akun', 11, (x) => x.account || ''], ['Nama Akun', 24, (x) => x.accountName || (x.acct && x.acct.name) || ''], ['Tanggal', 12, (x) => toDate(x.date)], ['No. Bukti', 14, (x) => x.ref || ''],
         ['Keterangan', 46, (x) => x.desc], ['Debit', 17, (x) => x.debit], ['Kredit', 17, (x) => x.kredit], ['Saldo', 18, (x) => x.saldo]];
     } else {
-      cols = [['Tanggal', 12, (x) => toDate(x.date)], ['Keterangan', 52, (x) => x.desc], ...(hasRef ? [['Ref / Cabang', 14, (x) => x.ref || '']] : []),
+      const hasJenis = docs.some((d) => d.rows.some((x) => x.jenis));
+      cols = [['Tanggal', 12, (x) => toDate(x.date)], ...(hasJenis ? [['Jenis Transaksi', 22, (x) => x.jenis || '']] : []), ['Keterangan', 52, (x) => x.desc], ...(hasRef ? [['Ref / Cabang', 14, (x) => x.ref || '']] : []),
         ['Debit', 17, (x) => x.debit], ['Kredit', 17, (x) => x.kredit], ['Saldo', 18, (x) => x.saldo]];
       if (gls.length) cols.unshift(['No. Akun', 11, (x) => x.account || '']);
     }
@@ -455,7 +458,7 @@
       const c = ws.getColumn(i + 1);
       if (/^(Debit|Kredit|Saldo)$/.test(name)) c.numFmt = NUM;
       if (name === 'Tanggal') c.numFmt = DATE;
-      if (name === 'Keterangan') c.alignment = { wrapText: true, vertical: 'top' };
+      if (name === 'Keterangan' || name === 'Jenis Transaksi') c.alignment = { wrapText: true, vertical: 'top' };
     });
     if (r > 2) ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: r - 1, column: cols.length } };
   }

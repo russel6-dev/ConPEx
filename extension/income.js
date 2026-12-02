@@ -274,8 +274,9 @@
     for (const r of doc.rows) {
       if (!r.kredit) { delete r.inc; continue; }
       if (r.inc && r.inc.manual) continue; // pilihan manual pengguna tidak ditimpa
-      r.inc = classify(r.desc, { ownerName: owner, userRules: opts.userRules });
-      r.inc.party = guessParty(r.desc);
+      const full = (r.jenis ? r.jenis + ' ' : '') + r.desc;
+      r.inc = classify(full, { ownerName: owner, userRules: opts.userRules });
+      r.inc.party = guessParty(r.jenis ? r.desc : full) || guessParty(full);
     }
     return summarize([doc]);
   }

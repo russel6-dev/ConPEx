@@ -147,8 +147,19 @@
         lines.push(cur);
       }
     }
+    for (const l of lines) l.words.sort((a, b) => a.x0 - b.x0);
+    for (let i = 0; i + 1 < lines.length; i++) {
+      const A = lines[i], B = lines[i + 1];
+      if (A.page !== B.page || Math.abs(A.cy - B.cy) > mh * 0.9) continue;
+      const money = (l) => l.words.some((w) => isMoneyWord(w.t));
+      const minX = (l) => l.words[0].x0, maxX = (l) => l.words[l.words.length - 1].x1;
+      const [left, right] = minX(A) < minX(B) ? [A, B] : [B, A];
+      if (money(right) && !money(left) && minX(right) > maxX(left) + mh && right.words.every((w) => isMoneyWord(w.t) || /^(db|cr|dr|d|k|c)$/i.test(w.t))) {
+        A.words = left.words.concat(right.words); A.cy = left.cy;
+        lines.splice(i + 1, 1);
+      }
+    }
     for (const l of lines) {
-      l.words.sort((a, b) => a.x0 - b.x0);
       mergeNumberFragments(l);
       l.text = l.words.map((w) => w.t).join(' ');
       // teks dengan pemisah kolom (gap besar) -> "   "
@@ -461,8 +472,55 @@
     };
     if (meta.period) scan(meta.period);
     if (!ym.length) scan(lines.slice(0, 40).map((l) => l.text).join(' '));
-    if (!ym.length) { const y = new Date().getFullYear(); return { start: { m: 1, y }, end: { m: 12, y } }; }
+    if (!ym.length) { const y = new Date().getFullYear(); return { start: { m: 1, y }, end: { m: 12, y }, guessed: true }; }
     return { start: ym[0], end: ym[ym.length - 1] };
+  }
+
+  // nama bulan yang sedikit salah baca OCR (mis. "DESEMEER") tetap dikenali
+  const MONTH_NAMES = Object.keys(MONTHS).filter((k) => k.length >= 5);
+  function monthFuzzy(w) {
+    const exact = monthOf(w);
+    if (exact) return exact;
+    const t = String(w || '').toLowerCase().replace(/[^a-z]/g, '');
+    if (t.length < 5) return null;
+    for (const name of MONTH_NAMES) {
+      if (Math.abs(name.length - t.length) > 1) continue;
+      let diff = 0;
+      if (name.length === t.length) { for (let i = 0; i < t.length; i++) if (name[i] !== t[i]) diff++; }
+      else diff = 2;
+      if (diff <= 1) return MONTHS[name];
+    }
+    return null;
+  }
+
+  /** Cari bulan+tahun di sebuah teks (mis. "DESEMBER 2025"). Tahun di masa depan ditolak (salah baca OCR). */
+  function scanMonthYear(s) {
+    const ym = [];
+    let m;
+    const maxY = new Date().getFullYear();
+    const re1 = /([A-Za-z]{3,9})\.?\s+(\d{4})/g;
+    while ((m = re1.exec(s))) { const mo = monthFuzzy(m[1]); if (mo && +m[2] >= 1990 && +m[2] <= maxY) ym.push({ m: mo, y: +m[2] }); }
+    const re2 = /\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})\b/g;
+    while ((m = re2.exec(s))) if (validDate(+m[1], +m[2], +m[3]) && +m[3] <= maxY) ym.push({ m: +m[2], y: +m[3] });
+    return ym;
+  }
+
+  /** Konteks tahun per halaman, dari kop halaman itu (sebelum baris transaksi) + hasil OCR ulang kop. */
+  function pageYearContexts(lines, pages, fallback) {
+    const out = new Map();
+    let prev = null;
+    for (const p of pages) {
+      const pl = lines.filter((l) => l.page === p.page);
+      const fm = pl.findIndex((l) => l.words.some((w) => isMoneyWord(w.t)));
+      const kop = pl.slice(0, fm < 0 ? 25 : fm).map((l) => l.text).join(' ');
+      let ym = scanMonthYear((p.hint || '') + ' ' + kop);
+      const per = ((p.hint || '') + ' ' + kop).match(/periode\s*:?\s*([A-Za-z]{3,9}\s+\d{4})/i);
+      if (per) ym = scanMonthYear(per[1]).concat(ym);
+      const yc = ym.length ? { start: ym[0], end: ym[ym.length - 1] } : prev || fallback;
+      out.set(p.page, yc);
+      if (ym.length) prev = yc;
+    }
+    return out;
   }
 
   function resolveYear(d, yc) {
@@ -528,7 +586,8 @@
       const amtCol = header ? nearestAmountCol(w, header) : null;
       const txtCol = header ? textCol(w, header, L.h) : null;
       const plainOk = header && amtCol && AMT_COLS.has(amtCol.g) && txtCol && AMT_COLS.has(txtCol.g) && /^[(\-+]?\d{1,15}[)\-+]?$/.test(t);
-      const looksMoney = p && (p.grouped || p.decimals > 0 || plainOk);
+      let looksMoney = p && (p.grouped || p.decimals > 0 || plainOk);
+      if (looksMoney && ctx.requireGrouped && !p.grouped && (t.replace(/[^\d.,]/g, '').split(/[.,]\d{1,2}$/)[0].replace(/\D/g, '').length >= 4)) looksMoney = false;
       let accept = false;
       if (looksMoney) {
         if (!header) accept = true;
@@ -624,8 +683,26 @@
         if (left && /^[A-Z][A-Z.,'&()\- ]{3,60}$/.test(seg) && seg.split(' ').length >= 2 && !BAD.test(seg) && !/\d/.test(seg)) { meta.name = seg; break; }
       }
     }
-    const yc = yearContext(meta, lines);
+    // petunjuk kop dari OCR ulang (mis. "PERIODE : DESEMBER 2025" di kotak yang gagal terbaca)
+    const hint0 = pages.length && pages[0].hint;
+    if (hint0) {
+      if (!meta.period) { const m = hint0.match(/periode\s*:?\s*([A-Za-z]{3,9}\s+\d{4})/i); if (m && scanMonthYear(m[1]).length) meta.period = clean(m[1]).toUpperCase(); }
+      if (!meta.accountNo) { const m = hint0.match(/(?:no\.?\s*rek(?:ening)?|account\s*no)\.?\s*:?\s*(\d[\d\-]{5,}\d)/i); if (m) meta.accountNo = m[1]; }
+    }
+    let yc = yearContext(meta, lines);
+    if (yc.guessed) { const firstFound = [...pageYearContexts(lines, pages, null).values()].find(Boolean); if (firstFound) yc = firstFound; }
+    const ycByPage = pageYearContexts(lines, pages, yc);
     const ctx = { docType, bank, yc };
+    {
+      let grouped = 0, flat = 0;
+      for (const l of lines) for (const w of l.words) {
+        const p = parseAmount(w.t);
+        if (!p || !p.decimals) continue;
+        const intDigits = String(Math.trunc(Math.abs(p.value))).length;
+        if (p.grouped) grouped++; else if (intDigits >= 4) flat++;
+      }
+      ctx.requireGrouped = grouped >= 5 && grouped >= flat;
+    }
     // format tanggal dominan & bulan-bulan yang muncul (untuk memulihkan tanggal yang rusak di OCR)
     {
       let dm = 0, other = 0;
@@ -690,9 +767,10 @@
       const d = dateOverride || cls.date;
       const r = {
         id: ROW_ID++, page: L.page, file: opts.fileName || '',
-        date: d ? { d: d.d, m: d.m, y: resolveYear(d, yc) } : null,
+        date: d ? { d: d.d, m: d.m, y: resolveYear(d, ycByPage.get(L.page) || yc) } : null,
         ref: cls.ref.map((w) => w.t).join(' '),
         desc: tidy(cls.desc.map((w) => w.t).join(' ')),
+        _dw: cls.desc.slice(), _dw1: cls.desc.slice(), _h: L.h,
         raw: cls.amounts.slice(), debit: null, kredit: null, saldo: null,
         sus: {}, notes: [], kind: 'tx',
       };
@@ -782,6 +860,7 @@
         }
         const extra = cls.desc.map((w) => w.t).join(' ');
         if (extra) cur.desc = tidy(cur.desc + ' ' + extra);
+        if (cur._dw) cur._dw.push(...cls.desc);
         if (cls.ref.length) cur.ref = clean(cur.ref + ' ' + cls.ref.map((w) => w.t).join(' '));
         if (cls.amounts.length) cur.raw.push(...cls.amounts);
         lastLine = L;
@@ -827,6 +906,30 @@
         }
       }
     }
+    // kolom KETERANGAN yang terbagi dua (mis. BCA: "TRSF E-BANKING DB" | "0312/FTSCY/... nama"):
+    // cari batas kolom dari celah lebar yang posisinya konsisten, lalu pisahkan jadi Jenis Transaksi + Keterangan
+    if (docType === 'bank') {
+      const samples = [];
+      for (const r of txRows) {
+        const dw = (r._dw1 || []).filter((w) => w.x0 != null);
+        for (let i = 0; i + 1 < dw.length; i++) if (dw[i + 1].x0 - dw[i].x1 > r._h * 2) { samples.push({ x: dw[i + 1].x0, h: r._h }); break; }
+      }
+      if (samples.length >= 3 && samples.length >= txRows.length * 0.15) {
+        const X = medianOf(samples.map((q) => q.x), 0), h = medianOf(samples.map((q) => q.h), 10);
+        const near = samples.filter((q) => Math.abs(q.x - X) < h * 2).length;
+        if (near >= samples.length * 0.7) {
+          const B = X - h;
+          for (const r of txRows) {
+            const dw = r._dw || [];
+            if (!dw.length) continue;
+            const left = dw.filter((w) => w.x0 != null && w.x0 < B), right = dw.filter((w) => !(w.x0 != null && w.x0 < B));
+            r.jenis = tidy(left.map((w) => w.t).join(' '));
+            r.desc = tidy(right.map((w) => w.t).join(' '));
+          }
+        }
+      }
+    }
+    for (const r of txRows) { delete r._dw; delete r._dw1; delete r._h; }
     // bersihkan teks kolom identitas (Cifno/Nama/No Rek) yang terbawa ke keterangan
     {
       const pres = txRows.map((r) => r._pre).filter(Boolean);
@@ -844,6 +947,7 @@
             if (j - i >= 2) i = j; else { out.push(ws[i]); i++; }
           }
           r.desc = out.join(' ');
+          if (r.jenis) r.jenis = r.jenis.split(' ').filter((t, i, arr) => !(idToks.has(t) && (idToks.has(arr[i - 1]) || idToks.has(arr[i + 1])))).join(' ');
         }
       }
     }
@@ -1214,7 +1318,7 @@
   }
 
   return {
-    wordsFromTextItems, wordsFromOcr, linesFromWords, parse, check, checkContinuity,
+    wordsFromTextItems, wordsFromOcr, linesFromWords, parse, check, checkContinuity, scanMonthYear,
     parseAmount, matchDate, parseDateText, finalize, detectBank, BANKS: BANKS.map((b) => b[0]), fmt, _internal: { classify, detectHeader, findLabels },
   };
 });

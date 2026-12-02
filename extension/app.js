@@ -157,7 +157,34 @@
     ocrProgress = onProg;
     const { data } = await worker.recognize(canvas);
     ocrProgress = null;
-    return { words: E.wordsFromOcr(data), width: canvas.width };
+    const words = E.wordsFromOcr(data);
+    // kop (periode, no. rekening) sering di kotak bercetak tebal yang gagal terbaca di OCR satu halaman:
+    // bila bulan+tahun tidak ketemu di bagian atas, baca ulang khusus potongan kop
+    let hint = '';
+    const topText = words.filter((w) => w.y1 < canvas.height * 0.3).map((w) => w.t).join(' ');
+    if (!/(jan|feb|mar|apr|mei|may|jun|jul|agu|aug|sep|okt|oct|nov|des|dec)[a-z]*\.?\s+(19|20)\d{2}/i.test(topText)) {
+      try {
+        // potong kop: kotak kanan dulu (BCA dll.), lalu kiri, lalu selebar halaman; diperbesar 1,5x
+        const H = Math.round(canvas.height * 0.28);
+        const tries = [[0.45, 1], [0, 0.55], [0, 1]];
+        await worker.setParameters({ tessedit_pageseg_mode: '6' });
+        for (const [x0, x1] of tries) {
+          const sx = Math.round(canvas.width * x0), sw = Math.round(canvas.width * (x1 - x0));
+          const crop = document.createElement('canvas');
+          crop.width = Math.round(sw * 1.5); crop.height = Math.round(H * 1.5);
+          const cx = crop.getContext('2d');
+          cx.fillStyle = '#fff'; cx.fillRect(0, 0, crop.width, crop.height);
+          cx.drawImage(canvas, sx, 0, sw, H, 0, 0, crop.width, crop.height);
+          const r2 = await worker.recognize(crop);
+          const t = r2.data.text || '';
+          hint += t + '\n';
+          if (E.scanMonthYear && E.scanMonthYear(t).length) break;
+        }
+      } catch (e) { /* abaikan: tanpa petunjuk kop */ } finally {
+        await worker.setParameters({ tessedit_pageseg_mode: '6' });
+      }
+    }
+    return { words, width: canvas.width, hint };
   }
 
   // ------------------------------------------------------------------ proses
@@ -208,7 +235,7 @@
           let r;
           try { r = await ocrPage(page, (pr) => { it.progress = (p - 1 + pr) / n; renderFilesSoon(); }); }
           catch (err) { const f = friendlyError(err, 'ocr'); throw new Friendly(f.title, f.hint, err); }
-          pages.push({ page: p, words: r.words, width: r.width, ocr: true });
+          pages.push({ page: p, words: r.words, width: r.width, ocr: true, hint: r.hint });
         } else {
           pages.push({ page: p, words, width: vp.width, height: vp.height, ocr: false });
         }
@@ -449,13 +476,14 @@
     return '<span class="ck na">–</span>';
   }
 
-  function rowHtml(r, i, isGL) {
+  function rowHtml(r, i, isGL, withJenis) {
     const sus = (f) => (r.sus[f] || (f !== 'saldo' && r.sus.side && ((f === 'debit' && r.debit) || (f === 'kredit' && r.kredit))) ? ' sus' : '');
     const ed = (field, val, cls) => `<td class="${cls}${sus(field)}" contenteditable="plaintext-only" spellcheck="false" data-f="${field}">${esc(val)}</td>`;
     const notes = r.notes && r.notes.length ? `<span class="note">${esc(r.notes.join(' · '))}</span>` : '';
     return `<tr data-id="${r.id}" class="${r.status === 'err' ? 'err' : ''}">
       <td class="idx">${i + 1}</td>
       ${ed('date', fmtDate(r.date), 'c-date')}
+      ${withJenis ? ed('jenis', r.jenis || '', 'c-jenis') : ''}
       ${ed('ref', r.ref, '')}
       <td class="desc" contenteditable="plaintext-only" spellcheck="false" data-f="desc">${esc(r.desc)}</td>
       ${ed('debit', fmt(r.debit), 'n')}
@@ -472,13 +500,14 @@
   function tableHtml(doc) {
     const isGL = doc.docType === 'gl';
     const inc = showInc(isGL);
-    const NC = inc ? 11 : 10;
-    const head = `<thead><tr><th>#</th><th>Tanggal</th><th>${isGL ? 'No. Bukti' : 'Ref / Cabang'}</th><th>Keterangan</th><th class="n">Debit</th><th class="n">Kredit</th><th class="n">Saldo</th><th>Cek</th>${inc ? '<th>Uang masuk</th>' : ''}<th>Hal</th><th></th></tr></thead>`;
+    const withJenis = !isGL && doc.rows.some((r) => r.jenis);
+    const NC = (inc ? 11 : 10) + (withJenis ? 1 : 0);
+    const head = `<thead><tr><th>#</th><th>Tanggal</th>${withJenis ? '<th>Jenis Transaksi</th>' : ''}<th>${isGL ? 'No. Bukti' : 'Ref / Cabang'}</th><th>Keterangan</th><th class="n">Debit</th><th class="n">Kredit</th><th class="n">Saldo</th><th>Cek</th>${inc ? '<th>Uang masuk</th>' : ''}<th>Hal</th><th></th></tr></thead>`;
     let body = '';
     let lastAcct = undefined;
     const show = (r) => (!state.onlyIssues || issue(r)) && (!inc || !state.incFilter || (r.kredit && r.inc && r.inc.cat === state.incFilter));
     const T = doc.totals || {};
-    if (!isGL && T.opening != null) body += `<tr class="open"><td></td><td></td><td></td><td>SALDO AWAL${T.openingDerived ? ' (dihitung mundur)' : ''}</td><td></td><td></td><td class="n">${fmt(T.opening)}</td><td></td>${inc ? '<td></td>' : ''}<td></td><td></td></tr>`;
+    if (!isGL && T.opening != null) body += `<tr class="open"><td></td><td></td>${withJenis ? '<td></td>' : ''}<td></td><td>SALDO AWAL${T.openingDerived ? ' (dihitung mundur)' : ''}</td><td></td><td></td><td class="n">${fmt(T.opening)}</td><td></td>${inc ? '<td></td>' : ''}<td></td><td></td></tr>`;
     doc.rows.forEach((r, i) => {
       if (isGL && r.acct !== lastAcct) {
         lastAcct = r.acct;
@@ -486,11 +515,11 @@
         const res = a.result || {};
         body += `<tr class="acct"><td colspan="${NC}">${esc(a.code || '')} ${esc(a.name || '')}<span class="acct-meta">saldo normal ${a.normal === 'K' ? 'kredit' : 'debit'} · saldo awal ${fmt(a.openingUsed)} · saldo akhir hitung ${fmt(res.closingCalc)}${res.issues && res.issues.length ? ' · ✕ ' + esc(res.issues.join('; ')) : ''}</span></td></tr>`;
       }
-      if (show(r)) body += rowHtml(r, i, isGL);
+      if (show(r)) body += rowHtml(r, i, isGL, withJenis);
     });
     if (doc.rows.length && !doc.rows.some(show)) body += `<tr><td colspan="${NC}" class="empty">Tidak ada transaksi yang cocok dengan saringan ini.</td></tr>`;
     if (!doc.rows.length) body = `<tr><td colspan="${NC}" class="empty">Tidak ada transaksi yang terbaca. Coba pilih jenis dokumen/bank secara manual atau "Paksa OCR", lalu klik "Proses ulang".</td></tr>`;
-    const foot = `<tfoot><tr><td></td><td></td><td></td><td>TOTAL</td><td class="n">${fmt(T.sumD)}</td><td class="n">${fmt(T.sumK)}</td><td class="n">${isGL ? '' : fmt(T.lastSaldo)}</td><td colspan="${NC - 7}"></td></tr></tfoot>`;
+    const foot = `<tfoot><tr><td></td><td></td>${withJenis ? '<td></td>' : ''}<td></td><td>TOTAL</td><td class="n">${fmt(T.sumD)}</td><td class="n">${fmt(T.sumK)}</td><td class="n">${isGL ? '' : fmt(T.lastSaldo)}</td><td colspan="${NC - 7 - (withJenis ? 1 : 0)}"></td></tr></tfoot>`;
     return `<table class="tx">${head}<tbody>${body}</tbody>${foot}</table>`;
   }
 

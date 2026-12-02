@@ -43,7 +43,7 @@ Nyalakan lewat pilihan **Analisis uang masuk → Ya — tandai indikasi penghasi
 
 | Sheet | Isi |
 |---|---|
-| **Hasil Convert** | Murni hasil convert (tanggal, keterangan, debit, kredit, saldo) tanpa kolom tambahan. |
+| **Hasil Convert** | Murni hasil convert (tanggal, jenis transaksi, keterangan, debit, kredit, saldo) tanpa kolom tambahan. Kolom **Jenis Transaksi** muncul bila keterangan di PDF terbagi dua kolom (mis. BCA: `TRSF E-BANKING DB` / `KARTU DEBIT` di kiri, detail di kanan). |
 | **Transaksi** / **Buku Besar** | Tanggal (format tanggal asli), keterangan, debit, kredit, saldo (angka asli, bisa dijumlah), lalu kolom **Saldo Hitung, Selisih, Status** berupa **rumus Excel**. Baris bermasalah otomatis merah. Ada filter dan header yang dibekukan. |
 | **Rekonsiliasi** / **Ringkasan Akun** | Perbandingan "Menurut PDF" dan "Hasil Hitung" (rumus SUM/COUNTIF) dengan status COCOK/SELISIH, plus catatan pemeriksaan. |
 
@@ -54,7 +54,7 @@ Karena pengecekannya berupa rumus, bila angka di Excel diubah, status cek ikut b
 ## Cara instal
 
 ### A. Dari file ZIP (untuk dibagikan ke teman)
-1. Unduh `ConPEx-v1.1.2.zip` dari halaman **Releases** repo ini, lalu ekstrak.
+1. Unduh `ConPEx-v1.1.3.zip` dari halaman **Releases** repo ini, lalu ekstrak.
 2. Buka `chrome://extensions` (Edge: `edge://extensions`).
 3. Nyalakan **Developer mode** (pojok kanan atas).
 4. Klik **Load unpacked**, lalu pilih folder hasil ekstrak (yang berisi `manifest.json`).
